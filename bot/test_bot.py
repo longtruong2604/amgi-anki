@@ -1,0 +1,51 @@
+import sqlite3
+import unittest
+from bot import authorized, claim
+
+
+class Commands(unittest.TestCase):
+    def test_filters(self):
+        msg = {"from": {"id": 17}, "chat": {"type": "private", "id": 17},
+               "text": "/restart_anki", "date": 100}
+        self.assertTrue(authorized(msg, 17, 220))
+        self.assertFalse(authorized(msg, 17, 221))
+        for change in [{"chat": {"type": "group", "id": 17}}, {"from": {"id": 42}},
+                       {"text": "/restart_anki extra"}, {"date": 222}]:
+            self.assertFalse(authorized(msg | change, 17, 220))
+
+    def test_duplicate(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE handled (id INTEGER PRIMARY KEY, received INTEGER)")
+        self.assertTrue(claim(db, 12, 100))
+        self.assertFalse(claim(db, 12, 101))
+
+    def test_token_rotation_and_redelivery(self):
+        from unittest.mock import patch
+        from bot import run
+
+        old, new = "1:old", "1:new"
+        events = []
+        message = {"from": {"id": 17}, "chat": {"type": "private", "id": 17},
+                   "text": "/restart_anki", "date": 100}
+
+        def telegram(token, method, **params):
+            events.append((token, method))
+            if method == "getWebhookInfo":
+                return {"url": ""}
+            if method == "getUpdates":
+                return [{"update_id": 7, "message": message}]
+            return True
+
+        db = sqlite3.connect(":memory:")
+        with (patch("bot.os.environ", {"TELEGRAM_USER_ID": "17"}),
+              patch("bot.sqlite3.connect", return_value=db),
+              patch("bot.Path.read_text", side_effect=[old, new, KeyboardInterrupt]),
+              patch("bot.api", side_effect=telegram),
+              patch("bot.time.time", return_value=100),
+              patch("bot.restart", return_value="healthy") as restart):
+            with self.assertRaises(KeyboardInterrupt):
+                run()
+        restart.assert_called_once()
+        self.assertEqual(events, [(old, "getWebhookInfo"), (old, "getUpdates"),
+                                  (old, "sendMessage"), (new, "getWebhookInfo"),
+                                  (new, "getUpdates")])

@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd /opt/amgi-anki
+compose() { /usr/bin/docker compose -f /opt/amgi-anki/compose.yaml "$@"; }
+compose restart --no-deps anki-sync
+id=$(compose ps -q anki-sync)
+end=$(( $(date +%s) + 60 ))
+while [ "$(date +%s)" -lt "$end" ]; do
+    if [ "$(/usr/bin/docker inspect --format '{{.State.Health.Status}}' "$id")" = healthy ]; then exit 0; fi
+    sleep 1
+done
+exit 1
