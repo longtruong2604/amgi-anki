@@ -15,6 +15,7 @@ class Commands(unittest.TestCase):
 
     def test_duplicate(self):
         db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
         db.execute("CREATE TABLE handled (id INTEGER PRIMARY KEY, received INTEGER)")
         self.assertTrue(claim(db, 12, 100))
         self.assertFalse(claim(db, 12, 101))
@@ -37,6 +38,7 @@ class Commands(unittest.TestCase):
             return True
 
         db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
         with (patch("bot.os.environ", {"TELEGRAM_USER_ID": "17"}),
               patch("bot.sqlite3.connect", return_value=db),
               patch("bot.Path.read_text", side_effect=[old, new, KeyboardInterrupt]),
