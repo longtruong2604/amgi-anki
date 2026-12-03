@@ -1,0 +1,30 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cloudflared}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: cloudflared}
+  template:
+    metadata:
+      labels: {app: cloudflared}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: tunnel
+          image: cloudflare/cloudflared:2026.5.0
+          args: [tunnel, --no-autoupdate, run, --token-file, /secret/token]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+          volumeMounts:
+            - {name: tunnel, mountPath: /secret, readOnly: true}
+      volumes:
+        - name: tunnel
+          secret: {secretName: cloudflare-tunnel}

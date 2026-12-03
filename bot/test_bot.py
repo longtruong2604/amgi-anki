@@ -51,3 +51,14 @@ class Commands(unittest.TestCase):
         self.assertEqual(events, [(old, "getWebhookInfo"), (old, "getUpdates"),
                                   (old, "sendMessage"), (new, "getWebhookInfo"),
                                   (new, "getUpdates")])
+
+    def test_waits_for_new_ready_pod(self):
+        from unittest.mock import patch
+        from bot import restart
+
+        old = {"metadata": {"uid": "a"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
+        new = {"metadata": {"uid": "b"}}
+        with (patch("bot.pod_request", side_effect=[old, {}, old, None, new, new | {"status": old["status"]}]) as api,
+              patch("bot.time.sleep")):
+            self.assertEqual(restart(), "Anki restarted and is healthy.")
+        self.assertEqual(api.call_args_list[1].args[1]["preconditions"], {"uid": "a"})

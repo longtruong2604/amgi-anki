@@ -1,12 +1,9 @@
-vault {
-  address = "https://vault.example.com:8200"
-}
 auto_auth {
-  method "approle" {
+  method "kubernetes" {
+    mount_path = "auth/kubernetes"
     config = {
-      role_id_file_path = "/etc/anki-vault/role_id"
-      secret_id_file_path = "/etc/anki-vault/secret_id"
-      remove_secret_id_file_after_reading = false
+      role = "anki-telegram"
+      token_path = "/vault-auth/token"
     }
   }
 }

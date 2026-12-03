@@ -1,0 +1,86 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: bot-state}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 64Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: telegram-bot}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: telegram-bot}
+  template:
+    metadata:
+      labels: {app: telegram-bot}
+    spec:
+      serviceAccountName: anki-telegram
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 12001
+        runAsGroup: 12001
+        fsGroup: 12001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: bot
+          image: localhost/amgi-anki-bot:v1
+          imagePullPolicy: IfNotPresent
+          securityContext: &hardened
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          env:
+            - name: TELEGRAM_USER_ID
+              valueFrom:
+                configMapKeyRef: {name: amgi-settings, key: telegram-user-id}
+          resources:
+            requests: {cpu: 10m, memory: 24Mi}
+          volumeMounts:
+            - {name: state, mountPath: /state}
+            - {name: rendered, mountPath: /run/anki-telegram, readOnly: true}
+            - {name: api-auth, mountPath: /kube, readOnly: true}
+        - name: vault-agent
+          image: hashicorp/vault:1.21.3
+          command: [vault, agent, -config=/config/agent.hcl]
+          securityContext: *hardened
+          env:
+            - {name: HOME, value: /tmp}
+            - name: VAULT_ADDR
+              valueFrom:
+                configMapKeyRef: {name: amgi-settings, key: vault-addr}
+            - {name: VAULT_CACERT, value: /trust/ca.crt}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: trust, mountPath: /trust, readOnly: true}
+            - {name: rendered, mountPath: /run/anki-telegram}
+            - {name: vault-auth, mountPath: /vault-auth, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: state
+          persistentVolumeClaim: {claimName: bot-state}
+        - name: rendered
+          emptyDir: {medium: Memory}
+        - name: tmp
+          emptyDir: {}
+        - name: config
+          configMap: {name: vault-agent-config}
+        - name: trust
+          configMap: {name: vault-ca}
+        - name: vault-auth
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, audience: vault, expirationSeconds: 3600}
+        - name: api-auth
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3600}
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]

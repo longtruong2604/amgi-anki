@@ -3,7 +3,7 @@ import json
 import os
 import re
 import sqlite3
-import subprocess
+import ssl
 import time
 from pathlib import Path
 
@@ -38,17 +38,45 @@ def claim(db, update_id, now):
     return inserted.rowcount == 1
 
 
-def restart():
-    args = ["ssh", "-F", "/dev/null", "-T", "-o", "BatchMode=yes",
-            "-o", "ConnectTimeout=5", "-o", "IdentitiesOnly=yes",
-            "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=/ssh/known_hosts",
-            "-i", "/ssh/id_ed25519", "anki-restart@host.docker.internal"]
+def pod_request(method, payload=None):
+    credentials = Path("/kube")
+    context = ssl.create_default_context(cafile=str(credentials / "ca.crt"))
+    conn = http.client.HTTPSConnection("kubernetes.default.svc", context=context, timeout=5)
     try:
-        result = subprocess.run(args, timeout=100, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
+        headers = {"Authorization": "Bearer " + (credentials / "token").read_text().strip(),
+                   "Content-Type": "application/json"}
+        path = "/api/v1/namespaces/amgi-anki/pods/anki-sync-0"
+        conn.request(method, path, json.dumps(payload) if payload else None, headers)
+        response = conn.getresponse()
+        if method == "GET" and response.status == 404:
+            return None
+        if not 200 <= response.status < 300:
+            raise RuntimeError("Kubernetes request failed")
+        return json.load(response)
+    finally:
+        conn.close()
+
+
+def restart():
+    try:
+        original = pod_request("GET")
+        if original is None:
+            return "Anki pod is already absent."
+        uid = original["metadata"]["uid"]
+        pod_request("DELETE", {"apiVersion": "v1", "kind": "DeleteOptions",
+                               "preconditions": {"uid": uid}})
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            pod = pod_request("GET")
+            if pod and pod["metadata"]["uid"] != uid and any(
+                c["type"] == "Ready" and c["status"] == "True"
+                for c in pod.get("status", {}).get("conditions", [])
+            ):
+                return "Anki restarted and is healthy."
+            time.sleep(1)
         return "Anki restart timed out."
-    return "Anki restarted and is healthy." if result.returncode == 0 else "Anki restart or health check failed."
+    except (OSError, ValueError, RuntimeError, http.client.HTTPException):
+        return "Anki restart or health check failed."
 
 
 def run():
