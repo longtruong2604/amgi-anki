@@ -18,7 +18,7 @@ kubectl apply -f k8s/namespace.yaml
 
 ## Connect the existing Vault
 
-Vault must be reachable over HTTPS from the bot pod. Its Kubernetes auth mount must trust this K3s API and have a working TokenReview identity. Reuse your configured mount. If its name differs from kubernetes, update the mount path below and in k8s/agent.hcl. For a new mount follow the [Vault Kubernetes auth setup](https://developer.hashicorp.com/vault/docs/auth/kubernetes). Use a Vault reviewer identity for TokenReview rather than giving the Telegram workload cluster-wide permissions.
+Vault must be reachable over HTTPS from the bot and tunnel pods. Its Kubernetes auth mount must trust this K3s API and have a working TokenReview identity. Reuse your configured mount. If its name differs from kubernetes, update the mount path in the commands and both Agent configs. For a new mount follow the [Vault Kubernetes auth setup](https://developer.hashicorp.com/vault/docs/auth/kubernetes). Use a dedicated Vault reviewer identity for TokenReview.
 
 Using a Vault administrator session with the kv v2 mount enabled, bind the role to this namespace and service account. The token input example uses Bash.
 
@@ -39,11 +39,25 @@ The Vault Agent sidecar mounts a projected JWT for audience vault. It renders on
 
 Create a named Cloudflare Tunnel and set the public hostname's origin to `http://anki-sync.amgi-anki.svc.cluster.local:1234`. Allow native Anki account authentication at the hostname. The sync service has no public Kubernetes port.
 
-Prepare private files containing the tunnel token and the Anki account in username:password format. Substitute their paths, the CA bundle that verifies your Vault server, its pod-reachable address, and your numeric Telegram user ID below.
+Store the Cloudflare connector token in `kv/anki-cloudflare` with the field name `TUNNEL_TOKEN`. Give the tunnel its own Vault policy and Kubernetes role.
+
+```bash
+vault policy write anki-cloudflare k8s/cloudflare-policy.hcl
+vault write auth/kubernetes/role/anki-cloudflare \
+  bound_service_account_names=anki-cloudflare \
+  bound_service_account_namespaces=amgi-anki audience=vault \
+  token_policies=anki-cloudflare token_ttl=20m
+read -rs -p 'Cloudflare connector token: ' tunnel_token
+printf '%s' "$tunnel_token" | vault kv put -mount=kv anki-cloudflare TUNNEL_TOKEN=-
+unset tunnel_token
+```
+
+A Vault Agent init container renders the token into a memory-backed volume before cloudflared starts. To rotate the connector token, update its Vault value and run `kubectl -n amgi-anki rollout restart deployment/cloudflared` so the replacement pod reads the new value.
+
+Prepare a private file containing the Anki account in username:password format. Substitute its path, the CA bundle that verifies your Vault server, its pod-reachable address, and your numeric Telegram user ID below.
 
 ```sh
 kubectl -n amgi-anki create secret generic anki-account --from-file=anki_user=/secure/anki-account
-kubectl -n amgi-anki create secret generic cloudflare-tunnel --from-file=token=/secure/tunnel-token
 kubectl -n amgi-anki create configmap vault-ca --from-file=ca.crt=/path/to/vault-ca.pem
 kubectl -n amgi-anki create configmap amgi-settings \
   --from-literal=vault-addr=https://vault.example.com:8200 \
