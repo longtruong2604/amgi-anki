@@ -11,7 +11,7 @@ template_config {
   static_secret_render_interval = "1m"
 }
 template {
-  contents = "{{ with secret \"kv/data/anki-sync-server\" }}{{ .Data.data.bot_token }}{{ end }}"
+  contents = "{{ with secret \"kv/data/anki-sync-server\" }}{{ .Data.data.BOT_TOKEN }}{{ end }}"
   destination = "/run/anki-telegram/bot_token"
   perms = "0440"
   backup = false
