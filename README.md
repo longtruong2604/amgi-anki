@@ -29,7 +29,7 @@ vault write auth/kubernetes/role/anki-telegram \
   bound_service_account_namespaces=amgi-anki audience=vault \
   token_policies=anki-telegram token_ttl=20m
 read -rs -p 'Telegram bot token: ' telegram_token
-printf %s "$telegram_token" | vault kv put -mount=kv anki-sync-server bot_token=-
+printf %s "$telegram_token" | vault kv put -mount=kv anki-sync-server BOT_TOKEN=-
 unset telegram_token
 ```
 
