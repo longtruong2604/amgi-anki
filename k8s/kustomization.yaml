@@ -12,3 +12,5 @@ configMapGenerator:
     files: [agent.hcl]
   - name: cloudflare-vault-config
     files: [cloudflare-agent.hcl]
+  - name: sync-vault-config
+    files: [sync-agent.hcl]

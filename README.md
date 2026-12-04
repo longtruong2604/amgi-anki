@@ -6,23 +6,33 @@ Run this workload on your existing K3s VPS and connect it to your existing Vault
 
 Use kubectl against the intended K3s cluster. The manifests create the amgi-anki namespace, use the default StorageClass (usually local-path), and assume a single VPS node. Size the 5 GiB collection claim for your media before installing. Local-path storage depends on the node's disk. Back it up separately.
 
-Build the two images for the VPS architecture. For a single node, run the following on that VPS from this checkout with Podman and K3s installed. The imported names match the manifests. For a multi-node cluster, use a registry reachable by each node and override the image names in Kustomize.
+Build the two images for the VPS architecture. The example uses Docker on a single K3s node. The imported names match the manifests. For a multi-node cluster, use a registry reachable by each node and override the image names in Kustomize.
 
 ```sh
-podman build -t localhost/amgi-anki-sync:v1 sync
-podman build -t localhost/amgi-anki-bot:v1 bot
-podman save localhost/amgi-anki-sync:v1 | sudo k3s ctr images import -
-podman save localhost/amgi-anki-bot:v1 | sudo k3s ctr images import -
+docker build -t localhost/amgi-anki-sync:v1 sync
+docker build -t localhost/amgi-anki-bot:v2 bot
+docker save localhost/amgi-anki-sync:v1 | sudo k3s ctr -n k8s.io images import -
+docker save localhost/amgi-anki-bot:v2 | sudo k3s ctr -n k8s.io images import -
 kubectl apply -f k8s/namespace.yaml
 ```
 
 ## Connect the existing Vault
 
-Vault must be reachable over HTTPS from the bot and tunnel pods. Its Kubernetes auth mount must trust this K3s API and have a working TokenReview identity. Reuse your configured mount. If its name differs from kubernetes, update the mount path in the commands and both Agent configs. For a new mount follow the [Vault Kubernetes auth setup](https://developer.hashicorp.com/vault/docs/auth/kubernetes). Use a dedicated Vault reviewer identity for TokenReview.
+Vault must be reachable over HTTPS from the Anki, bot, and tunnel pods. Its Kubernetes auth mount must trust this K3s API and have a working TokenReview identity. Reuse your configured mount. If its name differs from kubernetes, update the mount path in the commands and Agent configs. For a new mount follow the [Vault Kubernetes auth setup](https://developer.hashicorp.com/vault/docs/auth/kubernetes). Use a dedicated Vault reviewer identity for TokenReview.
 
-In the Vault UI, create one secret named `amgi-anki` in the `kv` v2 mount. Save the Telegram bot token as `BOT_TOKEN` and the Cloudflare connector token as `TUNNEL_TOKEN`. Vault authorizes reads at the secret path, so both workload identities can read both keys. Each Agent renders the key its container needs.
+In the Vault UI, create or edit `amgi-anki` in the `kv` v2 mount and save these fields in one version.
 
-From an authenticated Vault administrator session, create or update both ACL policies and bind each role to its service account.
+| Field | Value |
+| --- | --- |
+| `BOT_TOKEN` | Telegram bot token |
+| `TELEGRAM_USER_ID` | Positive numeric user ID allowed to restart Anki |
+| `TUNNEL_TOKEN` | Cloudflare connector token |
+| `ANKI_USERNAME` | Sync account username without a colon |
+| `ANKI_PASSWORD` | Sync account password |
+
+Vault authorizes reads at the secret path, so all three workload identities can read the entry. Each Agent renders the fields its container needs.
+
+From an authenticated Vault administrator session, create or update the ACL policies and bind each role to its service account.
 
 ```bash
 vault policy write anki-telegram k8s/telegram-policy.hcl
@@ -35,24 +45,25 @@ vault write auth/kubernetes/role/anki-cloudflare \
   bound_service_account_names=anki-cloudflare \
   bound_service_account_namespaces=amgi-anki audience=vault \
   token_policies=anki-cloudflare token_ttl=20m
+vault policy write anki-sync k8s/sync-policy.hcl
+vault write auth/kubernetes/role/anki-sync \
+  bound_service_account_names=anki-sync \
+  bound_service_account_namespaces=amgi-anki audience=vault \
+  token_policies=anki-sync token_ttl=20m
 ```
 
-For an existing setup, update the two policies in place. The roles reference the policies by name.
-
-To rotate a credential, edit its field in Vault while keeping the other field. The bot's Agent checks KV every minute and the bot rereads between polling requests. Use one polling receiver per bot. The tunnel's Agent reads KV at pod startup, so after rotating `TUNNEL_TOKEN` run `kubectl -n amgi-anki rollout restart deployment/cloudflared`.
+Edit individual fields in Vault while keeping the rest of the entry. The bot's Agent checks KV every minute and the bot rereads its settings between polling requests. Use one polling receiver per bot. The tunnel and sync Agents read KV at pod startup. After rotating `TUNNEL_TOKEN`, run `kubectl -n amgi-anki rollout restart deployment/cloudflared`. After rotating `ANKI_PASSWORD`, restart `statefulset/anki-sync` and use the new password on each client.
 
 ## Configure and install
 
 Create a named Cloudflare Tunnel and set the public hostname's origin to `http://anki-sync.amgi-anki.svc.cluster.local:1234`. Allow native Anki account authentication at the hostname. The sync service has no public Kubernetes port.
 
-Prepare a private file containing the Anki account in username:password format. Substitute its path, the CA bundle that verifies your Vault server, its pod-reachable address, and your numeric Telegram user ID below.
+Supply the CA bundle that verifies your Vault server and the HTTPS address reachable from the pods.
 
 ```sh
-kubectl -n amgi-anki create secret generic anki-account --from-file=anki_user=/secure/anki-account
 kubectl -n amgi-anki create configmap vault-ca --from-file=ca.crt=/path/to/vault-ca.pem
 kubectl -n amgi-anki create configmap amgi-settings \
-  --from-literal=vault-addr=https://vault.example.com:8200 \
-  --from-literal=telegram-user-id=12345
+  --from-literal=vault-addr=https://vault.example.com:8200
 kubectl apply --dry-run=server -k k8s
 kubectl apply -k k8s
 kubectl -n amgi-anki rollout status statefulset/anki-sync

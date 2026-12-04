@@ -28,16 +28,12 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: bot
-          image: localhost/amgi-anki-bot:v1
+          image: localhost/amgi-anki-bot:v2
           imagePullPolicy: IfNotPresent
           securityContext: &hardened
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
-          env:
-            - name: TELEGRAM_USER_ID
-              valueFrom:
-                configMapKeyRef: {name: amgi-settings, key: telegram-user-id}
           resources:
             requests: {cpu: 10m, memory: 24Mi}
           volumeMounts:
