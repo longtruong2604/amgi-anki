@@ -10,3 +10,5 @@ resources:
 configMapGenerator:
   - name: vault-agent-config
     files: [agent.hcl]
+  - name: cloudflare-vault-config
+    files: [cloudflare-agent.hcl]
