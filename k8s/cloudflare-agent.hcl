@@ -11,7 +11,7 @@ auto_auth {
 }
 
 template {
-  contents = "{{ with secret \"kv/data/anki-cloudflare\" }}{{ .Data.data.TUNNEL_TOKEN }}{{ end }}"
+  contents = "{{ with secret \"kv/data/amgi-anki\" }}{{ .Data.data.TUNNEL_TOKEN }}{{ end }}"
   destination = "/secret/token"
   perms = "0400"
   backup = false
