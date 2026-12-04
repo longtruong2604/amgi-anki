@@ -1,3 +1,3 @@
-path "kv/data/anki-sync-server" {
+path "kv/data/anki-telegram" {
   capabilities = ["read"]
 }
