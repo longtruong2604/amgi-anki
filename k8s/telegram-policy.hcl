@@ -1,3 +1,3 @@
-path "kv/data/anki-telegram" {
+path "kv/data/amgi-anki" {
   capabilities = ["read"]
 }
