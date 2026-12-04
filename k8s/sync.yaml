@@ -1,4 +1,9 @@
 apiVersion: v1
+kind: ServiceAccount
+metadata: {name: anki-sync}
+automountServiceAccountToken: false
+---
+apiVersion: v1
 kind: Service
 metadata:
   name: anki-sync
@@ -20,11 +25,35 @@ spec:
     metadata:
       labels: {app: anki-sync}
     spec:
+      serviceAccountName: anki-sync
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
         fsGroup: 10001
         seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: vault-agent
+          image: hashicorp/vault:1.21.3
+          command: [vault, agent, -config=/config/sync-agent.hcl]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          env:
+            - name: VAULT_ADDR
+              valueFrom:
+                configMapKeyRef: {name: amgi-settings, key: vault-addr}
+            - {name: VAULT_CACERT, value: /trust/ca.crt}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 96Mi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: trust, mountPath: /trust, readOnly: true}
+            - {name: vault-auth, mountPath: /vault-auth, readOnly: true}
+            - {name: credentials, mountPath: /run/secrets}
       containers:
         - name: sync
           image: localhost/amgi-anki-sync:v1
@@ -46,7 +75,15 @@ spec:
             - {name: credentials, mountPath: /run/secrets, readOnly: true}
       volumes:
         - name: credentials
-          secret: {secretName: anki-account}
+          emptyDir: {medium: Memory}
+        - name: config
+          configMap: {name: sync-vault-config}
+        - name: trust
+          configMap: {name: vault-ca}
+        - name: vault-auth
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, audience: vault, expirationSeconds: 3600}
   volumeClaimTemplates:
     - metadata: {name: data}
       spec:

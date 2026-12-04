@@ -1,13 +1,25 @@
 import http.client
 import json
-import os
 import re
 import sqlite3
 import ssl
 import time
 from pathlib import Path
 
-TOKEN = Path("/run/anki-telegram/bot_token")
+SETTINGS = Path("/run/anki-telegram/settings.json")
+
+
+def read_settings():
+    settings = json.loads(SETTINGS.read_text())
+    if not isinstance(settings, dict):
+        raise ValueError("Expected Telegram settings object")
+    token = str(settings.get("token", "")).strip()
+    owner = str(settings.get("user_id", "")).strip()
+    if not re.fullmatch(r"[0-9]+:[a-zA-Z0-9_-]+", token):
+        raise ValueError("Invalid token format")
+    if not re.fullmatch(r"[1-9][0-9]*", owner):
+        raise ValueError("Expected positive Telegram user ID")
+    return token, int(owner)
 
 
 def api(token, method, **params):
@@ -80,18 +92,13 @@ def restart():
 
 
 def run():
-    owner = int(os.environ["TELEGRAM_USER_ID"])
-    if owner <= 0:
-        raise ValueError("Expected positive TELEGRAM_USER_ID")
     db = sqlite3.connect("/state/updates.db")
     db.execute("CREATE TABLE IF NOT EXISTS handled (id INTEGER PRIMARY KEY, received INTEGER)")
     active = None
     offset = None
     while True:
         try:
-            token = TOKEN.read_text().strip()
-            if not re.fullmatch(r"[0-9]+:[a-zA-Z0-9_-]+", token):
-                raise ValueError("Invalid token format")
+            token, owner = read_settings()
             if active != token:
                 if api(token, "getWebhookInfo")["url"]:
                     raise RuntimeError("Webhook already active")

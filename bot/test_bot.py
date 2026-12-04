@@ -1,6 +1,8 @@
+import json
 import sqlite3
 import unittest
-from bot import authorized, claim
+from unittest.mock import patch
+from bot import authorized, claim, read_settings
 
 
 class Commands(unittest.TestCase):
@@ -21,7 +23,6 @@ class Commands(unittest.TestCase):
         self.assertFalse(claim(db, 12, 101))
 
     def test_token_rotation_and_redelivery(self):
-        from unittest.mock import patch
         from bot import run
 
         old, new = "1:old", "1:new"
@@ -39,9 +40,9 @@ class Commands(unittest.TestCase):
 
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
-        with (patch("bot.os.environ", {"TELEGRAM_USER_ID": "17"}),
-              patch("bot.sqlite3.connect", return_value=db),
-              patch("bot.Path.read_text", side_effect=[old, new, KeyboardInterrupt]),
+        settings = [json.dumps({"token": token, "user_id": 17}) for token in (old, new)]
+        with (patch("bot.sqlite3.connect", return_value=db),
+              patch("bot.Path.read_text", side_effect=[*settings, KeyboardInterrupt]),
               patch("bot.api", side_effect=telegram),
               patch("bot.time.time", return_value=100),
               patch("bot.restart", return_value="healthy") as restart):
@@ -52,8 +53,16 @@ class Commands(unittest.TestCase):
                                   (old, "sendMessage"), (new, "getWebhookInfo"),
                                   (new, "getUpdates")])
 
+    def test_vault_settings_validate_the_telegram_user_id(self):
+        for valid in (17, "17"):
+            with patch("bot.Path.read_text", return_value=json.dumps({"token": "1:token", "user_id": valid})):
+                self.assertEqual(read_settings(), ("1:token", 17))
+        for invalid in (None, True, -17, "17.5"):
+            with patch("bot.Path.read_text", return_value=json.dumps({"token": "1:token", "user_id": invalid})):
+                with self.assertRaises(ValueError):
+                    read_settings()
+
     def test_waits_for_new_ready_pod(self):
-        from unittest.mock import patch
         from bot import restart
 
         old = {"metadata": {"uid": "a"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
