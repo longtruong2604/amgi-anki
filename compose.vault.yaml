@@ -1,0 +1,46 @@
+services:
+  vault-agent:
+    image: hashicorp/vault:1.21.3
+    user: "10000:10000"
+    entrypoint: [vault, agent, -config=/config/agent.hcl]
+    environment:
+      VAULT_ADDR: "${VAULT_ADDR:?Set VAULT_ADDR in .env}"
+      VAULT_CACERT: /vault/bootstrap/ca.crt
+    volumes:
+      - ./vault/agent.hcl:/config/agent.hcl:ro
+      - /etc/amgi-anki/vault:/vault/bootstrap:ro
+      - /run/amgi-anki/sync:/render/sync
+      - /run/amgi-anki/bot:/render/bot
+    healthcheck:
+      test: [CMD-SHELL, "test -s /render/sync/anki_user && test -s /render/bot/settings.json"]
+      interval: 5s
+      timeout: 2s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  anki-sync:
+    depends_on:
+      vault-agent:
+        condition: service_started
+    volumes:
+      - type: bind
+        source: /run/amgi-anki/sync
+        target: /run/secrets
+        read_only: true
+        bind: {create_host_path: false}
+
+  telegram-bot:
+    depends_on:
+      vault-agent:
+        condition: service_started
+    volumes:
+      - type: bind
+        source: /run/amgi-anki/bot
+        target: /run/anki-telegram
+        read_only: true
+        bind: {create_host_path: false}
