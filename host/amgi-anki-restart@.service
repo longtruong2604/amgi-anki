@@ -1,0 +1,17 @@
+[Unit]
+Description=Restart the Anki sync container and verify readiness
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/amgi-anki/restart-anki
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=95s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/amgi-anki
+ProtectHome=yes
+PrivateTmp=yes

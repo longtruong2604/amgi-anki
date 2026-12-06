@@ -1,0 +1,25 @@
+#!/bin/bash
+set -eu
+
+exec 9>/run/amgi-anki/restart.lock
+if ! /usr/bin/flock -n 9; then
+    printf 'BUSY\n'
+    exit 0
+fi
+
+if ! /usr/bin/timeout 25s /usr/bin/docker restart --time 10 amgi-anki-sync >/dev/null; then
+    printf 'ERROR\n'
+    exit 1
+fi
+
+deadline=$((SECONDS + 60))
+while (( SECONDS < deadline )); do
+    if /usr/bin/curl --silent --fail --max-time 2 --output /dev/null http://127.0.0.1:1234/health; then
+        printf 'OK\n'
+        exit 0
+    fi
+    sleep 1
+done
+
+printf 'TIMEOUT\n'
+exit 1
