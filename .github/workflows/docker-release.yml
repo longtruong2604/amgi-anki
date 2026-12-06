@@ -1,0 +1,115 @@
+name: Docker release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/docker-release.yml
+      - bot/**
+      - sync/**
+      - host/release.py
+      - host/test_release.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: amgi-anki-docker-release
+  cancel-in-progress: false
+
+env:
+  SYNC_IMAGE: ghcr.io/longtruong2604/amgi-anki-sync
+  BOT_IMAGE: ghcr.io/longtruong2604/amgi-anki-bot
+
+jobs:
+  publish:
+    name: Build and publish AMD64 images
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      sync-digest: ${{ steps.sync.outputs.digest }}
+      bot-digest: ${{ steps.bot.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Run bot and deployment tests
+        run: |
+          python3 -m unittest discover -s bot
+          python3 -m unittest discover -s host
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish Anki sync
+        id: sync
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: ./sync
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.SYNC_IMAGE }}:${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=anki-sync
+          cache-to: type=gha,mode=max,scope=anki-sync
+      - name: Publish Telegram bot
+        id: bot
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: ./bot
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.BOT_IMAGE }}:${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=anki-bot
+          cache-to: type=gha,mode=max,scope=anki-bot
+      - name: Record release digests
+        env:
+          SYNC_DIGEST: ${{ steps.sync.outputs.digest }}
+          BOT_DIGEST: ${{ steps.bot.outputs.digest }}
+        run: |
+          {
+            printf '### Published images\n\n'
+            printf -- '- Sync: `%s@%s`\n' "$SYNC_IMAGE" "$SYNC_DIGEST"
+            printf -- '- Bot: `%s@%s`\n' "$BOT_IMAGE" "$BOT_DIGEST"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Pull and deploy on Oracle
+    needs: publish
+    if: github.ref == 'refs/heads/main' && vars.ORACLE_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: Oracle
+    permissions: {}
+    steps:
+      - name: Request deployment of the published digests
+        env:
+          ORACLE_SSH_HOST: ${{ vars.ORACLE_SSH_HOST }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+          SYNC_DIGEST: ${{ needs.publish.outputs.sync-digest }}
+          BOT_DIGEST: ${{ needs.publish.outputs.bot-digest }}
+        shell: bash
+        run: |
+          : "${ORACLE_SSH_KEY:?Set ORACLE_SSH_KEY in the Oracle environment}"
+          : "${ORACLE_KNOWN_HOSTS:?Set ORACLE_KNOWN_HOSTS in the Oracle environment}"
+          [[ "$ORACLE_SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$SYNC_DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$BOT_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$ORACLE_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$ORACLE_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          printf '%s %s\n' "$SYNC_DIGEST" "$BOT_DIGEST" |
+            ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+              -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+              "amgi-deploy@$ORACLE_SSH_HOST"
