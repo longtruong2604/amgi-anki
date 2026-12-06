@@ -28,7 +28,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: bot
-          image: localhost/amgi-anki-bot:v2
+          image: localhost/amgi-anki-bot:v3
           imagePullPolicy: IfNotPresent
           securityContext: &hardened
             allowPrivilegeEscalation: false

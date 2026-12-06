@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 SETTINGS = Path("/run/anki-telegram/settings.json")
+RESTART_COMMAND = "restart_anki"
 
 
 def read_settings():
@@ -35,11 +36,24 @@ def api(token, method, **params):
         conn.close()
 
 
+def register_command_menu(token, owner):
+    scope = {"type": "chat", "chat_id": owner}
+    commands = (
+        api(token, "getMyCommands", scope=scope)
+        or api(token, "getMyCommands", scope={"type": "all_private_chats"})
+        or api(token, "getMyCommands")
+    )
+    if any(command["command"] == RESTART_COMMAND for command in commands):
+        return
+    restart_command = {"command": RESTART_COMMAND, "description": "Restart the Anki sync server"}
+    api(token, "setMyCommands", scope=scope, commands=[*commands, restart_command])
+
+
 def authorized(message, owner, now):
     return (message.get("from", {}).get("id") == owner
             and message.get("chat", {}).get("type") == "private"
             and message["chat"].get("id") == owner
-            and message.get("text") == "/restart_anki"
+            and message.get("text") == f"/{RESTART_COMMAND}"
             and 0 <= now - message.get("date", 0) <= 120)
 
 
@@ -96,6 +110,8 @@ def run():
     db.execute("CREATE TABLE IF NOT EXISTS handled (id INTEGER PRIMARY KEY, received INTEGER)")
     active = None
     offset = None
+    menu_target = None
+    menu_retry_at = 0
     while True:
         try:
             token, owner = read_settings()
@@ -103,6 +119,16 @@ def run():
                 if api(token, "getWebhookInfo")["url"]:
                     raise RuntimeError("Webhook already active")
                 active, offset = token, None
+            now = time.monotonic()
+            if menu_target != (token, owner) or now >= menu_retry_at:
+                menu_target = (token, owner)
+                try:
+                    register_command_menu(token, owner)
+                except (OSError, ValueError, RuntimeError, http.client.HTTPException) as error:
+                    menu_retry_at = time.monotonic() + 60
+                    print("Telegram command menu registration will retry:", type(error).__name__)
+                else:
+                    menu_retry_at = float("inf")
             params = {} if offset is None else {"offset": offset}
             updates = api(token, "getUpdates", timeout=10, allowed_updates=["message"], **params)
             for update in updates:

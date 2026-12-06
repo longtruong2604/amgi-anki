@@ -10,9 +10,9 @@ Build the two images for the VPS architecture. The example uses Docker on a sing
 
 ```sh
 docker build -t localhost/amgi-anki-sync:v1 sync
-docker build -t localhost/amgi-anki-bot:v2 bot
+docker build -t localhost/amgi-anki-bot:v3 bot
 docker save localhost/amgi-anki-sync:v1 | sudo k3s ctr -n k8s.io images import -
-docker save localhost/amgi-anki-bot:v2 | sudo k3s ctr -n k8s.io images import -
+docker save localhost/amgi-anki-bot:v3 | sudo k3s ctr -n k8s.io images import -
 kubectl apply -f k8s/namespace.yaml
 ```
 
@@ -77,7 +77,7 @@ For an upgrade, build/import uniquely tagged images and update the manifest refe
 1. Export your full Anki Desktop collection as a .colpkg including media. Record the card count and keep the old endpoint available.
 2. Confirm the public HTTPS /health endpoint responds. Configure Desktop with the HTTPS base URL and Anki account. Upload the desktop collection to the empty server and wait for media sync.
 3. Point Amgi to the same URL and download the collection. Check Codility, media, and a review synced back to Desktop before retiring the old endpoint.
-4. Send /restart_anki in your private chat. The bot checks your numeric ID and command age, and records the update ID on its own PVC before acting. Its RBAC permits get/delete on anki-sync-0 only. The delete includes the original UID, and success requires a new Ready pod. Verify that its UID changes while its claim and media persist. Check an unauthorized or group command has no effect.
+4. Open the bot's private chat and tap Start if this is your first message. The bot registers /restart_anki in the command menu for the configured Telegram user. Send the command and check the reply. The bot checks your numeric ID and command age, and records the update ID on its own PVC before acting. Its RBAC permits get/delete on anki-sync-0 only. The delete includes the original UID, and success requires a new Ready pod. Verify that its UID changes while its claim and media persist. Check an unauthorized or group command has no effect.
 5. Rotate a test token through Vault and verify command reception returns. Inspect the sidecar with kubectl -n amgi-anki logs deploy/telegram-bot -c vault-agent. After the next VPS reboot verify sync, the tunnel and bot recover.
 
 For a consistent server backup, temporarily scale the StatefulSet to zero, wait for its pod to terminate, snapshot or copy the entire collection volume, then scale back to one. Keep an off-node copy. Deleting the namespace can delete both claims.
