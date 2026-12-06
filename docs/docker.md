@@ -60,6 +60,8 @@ Open your bot's private chat, tap Start if needed, and select `/restart_anki`. T
 
 ## Pull images built on another machine
 
+For GitHub-hosted builds and automatic Oracle deployment, see the [Docker release guide](docker-ci.md).
+
 Set `ANKI_SYNC_IMAGE` and `ANKI_BOT_IMAGE` in `.env` on both machines to the same versioned registry tags. Use the same CPU architecture on both hosts or publish multi-architecture images. Sign in to your registry where needed.
 
 On the build machine:
