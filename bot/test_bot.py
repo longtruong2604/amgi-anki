@@ -27,6 +27,7 @@ class Commands(unittest.TestCase):
 
         old, new = "1:old", "1:new"
         events = []
+        menus = []
         message = {"from": {"id": 17}, "chat": {"type": "private", "id": 17},
                    "text": "/restart_anki", "date": 100}
 
@@ -34,6 +35,12 @@ class Commands(unittest.TestCase):
             events.append((token, method))
             if method == "getWebhookInfo":
                 return {"url": ""}
+            if method == "getMyCommands":
+                if params["scope"]["type"] == "chat":
+                    return []
+                return [{"command": "help", "description": "Show help"}]
+            if method == "setMyCommands":
+                menus.append(params)
             if method == "getUpdates":
                 return [{"update_id": 7, "message": message}]
             return True
@@ -49,9 +56,49 @@ class Commands(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 run()
         restart.assert_called_once()
-        self.assertEqual(events, [(old, "getWebhookInfo"), (old, "getUpdates"),
-                                  (old, "sendMessage"), (new, "getWebhookInfo"),
-                                  (new, "getUpdates")])
+        self.assertEqual(events, [
+            (old, "getWebhookInfo"), (old, "getMyCommands"), (old, "getMyCommands"),
+            (old, "setMyCommands"), (old, "getUpdates"), (old, "sendMessage"),
+            (new, "getWebhookInfo"), (new, "getMyCommands"), (new, "getMyCommands"),
+            (new, "setMyCommands"), (new, "getUpdates"),
+        ])
+        self.assertEqual(menus, [{
+            "scope": {"type": "chat", "chat_id": 17},
+            "commands": [
+                {"command": "help", "description": "Show help"},
+                {"command": "restart_anki", "description": "Restart the Anki sync server"},
+            ],
+        }] * 2)
+
+    def test_menu_failure_allows_polling_and_retries_later(self):
+        from bot import run
+
+        events = []
+
+        def telegram(token, method, **params):
+            events.append(method)
+            if method == "getWebhookInfo":
+                return {"url": ""}
+            if method == "getMyCommands" and events.count(method) == 1:
+                raise RuntimeError("Chat not ready")
+            if method == "getMyCommands":
+                return [{"command": "restart_anki", "description": "Restart"}]
+            if method == "getUpdates":
+                return []
+            self.fail(f"Unexpected Telegram method: {method}")
+
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        with (patch("bot.sqlite3.connect", return_value=db),
+              patch("bot.read_settings", side_effect=[("1:token", 17)] * 3 + [KeyboardInterrupt]),
+              patch("bot.api", side_effect=telegram),
+              patch("bot.time.monotonic", side_effect=[0, 0, 10, 60])):
+            with self.assertRaises(KeyboardInterrupt):
+                run()
+        self.assertEqual(events, [
+            "getWebhookInfo", "getMyCommands", "getUpdates", "getUpdates",
+            "getMyCommands", "getUpdates",
+        ])
 
     def test_vault_settings_validate_the_telegram_user_id(self):
         for valid in (17, "17"):
