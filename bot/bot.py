@@ -1,8 +1,10 @@
 import http.client
 import json
+import os
 import re
 import sqlite3
 import ssl
+import socket
 import time
 from pathlib import Path
 
@@ -83,7 +85,7 @@ def pod_request(method, payload=None):
         conn.close()
 
 
-def restart():
+def restart_kubernetes():
     try:
         original = pod_request("GET")
         if original is None:
@@ -103,6 +105,34 @@ def restart():
         return "Anki restart timed out."
     except (OSError, ValueError, RuntimeError, http.client.HTTPException):
         return "Anki restart or health check failed."
+
+
+def restart_docker():
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(100)
+            connection.connect("/run/anki-restart/restart.sock")
+            with connection.makefile("rb") as response:
+                result = response.readline(16)
+    except TimeoutError:
+        return "Anki restart timed out."
+    except OSError:
+        return "Anki restart helper is unavailable."
+
+    return {
+        b"OK\n": "Anki restarted and is healthy.",
+        b"BUSY\n": "Anki is already restarting.",
+        b"TIMEOUT\n": "Anki restarted, but the health check timed out.",
+    }.get(result, "Anki restart or health check failed.")
+
+
+def restart():
+    backend = os.environ.get("ANKI_RESTART_BACKEND", "kubernetes")
+    if backend == "kubernetes":
+        return restart_kubernetes()
+    if backend == "docker":
+        return restart_docker()
+    return "Anki restart backend is misconfigured."
 
 
 def run():

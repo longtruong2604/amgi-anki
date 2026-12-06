@@ -1,0 +1,15 @@
+[Unit]
+Description=Anki sync restart socket
+After=systemd-tmpfiles-setup.service
+
+[Socket]
+ListenStream=/run/amgi-anki/restart/restart.sock
+Accept=yes
+SocketUser=root
+SocketGroup=12001
+SocketMode=0660
+MaxConnections=2
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

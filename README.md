@@ -2,6 +2,8 @@
 
 Run this workload on your existing K3s VPS and connect it to your existing Vault. Anki stores its SQLite collection and media on one PVC. Cloudflare Tunnel provides an HTTPS URL. A Telegram DM containing exactly `/restart_anki` replaces the single Anki pod and reports whether its replacement passed the HTTP readiness probe.
 
+For a small VPS with Docker Engine, see the [Docker Compose setup](docs/docker.md). Compose uses Caddy for HTTPS and a host helper for the Telegram restart command.
+
 ## Cluster prerequisites
 
 Use kubectl against the intended K3s cluster. The manifests create the amgi-anki namespace, use the default StorageClass (usually local-path), and assume a single VPS node. Size the 5 GiB collection claim for your media before installing. Local-path storage depends on the node's disk. Back it up separately.

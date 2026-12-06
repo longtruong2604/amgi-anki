@@ -1,0 +1,86 @@
+name: amgi-anki-docker
+
+services:
+  vault-agent:
+    image: hashicorp/vault:1.21.3
+    user: "10000:10000"
+    entrypoint: [vault, agent, -config=/config/agent.hcl]
+    environment:
+      VAULT_ADDR: "${VAULT_ADDR:?Set VAULT_ADDR in .env}"
+      VAULT_CACERT: /vault/bootstrap/ca.crt
+    volumes:
+      - ./vault/agent.hcl:/config/agent.hcl:ro
+      - /etc/amgi-anki/vault:/vault/bootstrap:ro
+      - /run/amgi-anki/sync:/render/sync
+      - /run/amgi-anki/bot:/render/bot
+    healthcheck:
+      test: [CMD-SHELL, "test -s /render/sync/anki_user && test -s /render/bot/settings.json"]
+      interval: 5s
+      timeout: 2s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  anki-sync:
+    build: ./sync
+    container_name: amgi-anki-sync
+    depends_on:
+      vault-agent:
+        condition: service_started
+    environment:
+      SYNC_BASE: /data
+      SYNC_HOST: 0.0.0.0
+      SYNC_PORT: "1234"
+    stop_signal: SIGINT
+    ports:
+      - "127.0.0.1:1234:1234"
+    volumes:
+      - collection:/data
+      - /run/amgi-anki/sync:/run/secrets:ro
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:1234/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  telegram-bot:
+    build: ./bot
+    environment:
+      ANKI_RESTART_BACKEND: docker
+    depends_on:
+      vault-agent:
+        condition: service_started
+    volumes:
+      - bot-state:/state
+      - /run/amgi-anki/bot:/run/anki-telegram:ro
+      - /run/amgi-anki/restart:/run/anki-restart:ro
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      ANKI_HOSTNAME: "${ANKI_HOSTNAME:?Set ANKI_HOSTNAME in .env}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  collection:
+  bot-state:
+  caddy-data:
+  caddy-config:

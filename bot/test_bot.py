@@ -109,12 +109,44 @@ class Commands(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     read_settings()
 
+    def test_restart_uses_the_host_helper_result(self):
+        from bot import restart
+
+        with (patch.dict("os.environ", {"ANKI_RESTART_BACKEND": "docker"}),
+              patch("socket.socket") as socket):
+            connection = socket.return_value.__enter__.return_value
+            reply = connection.makefile.return_value.__enter__.return_value
+            reply.readline.return_value = b"OK\n"
+            status = restart()
+
+        self.assertEqual(status, "Anki restarted and is healthy.")
+        connection.connect.assert_called_once_with("/run/anki-restart/restart.sock")
+
+    def test_restart_reports_a_busy_host_helper(self):
+        from bot import restart
+
+        with (patch.dict("os.environ", {"ANKI_RESTART_BACKEND": "docker"}),
+              patch("socket.socket") as socket):
+            connection = socket.return_value.__enter__.return_value
+            reply = connection.makefile.return_value.__enter__.return_value
+            reply.readline.return_value = b"BUSY\n"
+            status = restart()
+
+        self.assertEqual(status, "Anki is already restarting.")
+
+    def test_unknown_restart_backend_fails_closed(self):
+        from bot import restart
+
+        with patch.dict("os.environ", {"ANKI_RESTART_BACKEND": "unsupported"}):
+            self.assertEqual(restart(), "Anki restart backend is misconfigured.")
+
     def test_waits_for_new_ready_pod(self):
         from bot import restart
 
         old = {"metadata": {"uid": "a"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
         new = {"metadata": {"uid": "b"}}
-        with (patch("bot.pod_request", side_effect=[old, {}, old, None, new, new | {"status": old["status"]}]) as api,
+        with (patch.dict("os.environ", {}, clear=True),
+              patch("bot.pod_request", side_effect=[old, {}, old, None, new, new | {"status": old["status"]}]) as api,
               patch("bot.time.sleep")):
             self.assertEqual(restart(), "Anki restarted and is healthy.")
         self.assertEqual(api.call_args_list[1].args[1]["preconditions"], {"uid": "a"})
