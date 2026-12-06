@@ -2,7 +2,7 @@
 
 Run this workload on your existing K3s VPS and connect it to your existing Vault. Anki stores its SQLite collection and media on one PVC. Cloudflare Tunnel provides an HTTPS URL. A Telegram DM containing exactly `/restart_anki` replaces the single Anki pod and reports whether its replacement passed the HTTP readiness probe.
 
-For a small VPS with Docker Engine, see the [Docker Compose setup](docs/docker.md). Compose uses Caddy for HTTPS and a host helper for the Telegram restart command.
+For a small VPS with Docker Engine, see the [Docker Compose setup](docs/docker.md). Compose supports local credential files and an optional Vault Agent. It uses Caddy for HTTPS and a host helper for the Telegram restart command.
 
 ## Cluster prerequisites
 
